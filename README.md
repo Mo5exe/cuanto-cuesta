@@ -35,7 +35,7 @@ pip install -r requirements.txt
 
 Llevar la ventana de la obra a la pantalla del proyector y apretar **F** para pantalla completa.
 
-La versión **sin marcas** (`web/cuanto_cuesta_sin_marcas.html`) es para exponer: calibrar antes con la versión común y después abrir la sin marcas.
+La versión **sin marcas** (`web/cuanto_cuesta_sin_marcas.html`) es para exponer: calibrar antes con la versión común y después abrir la sin marcas. El estado del sensor y el lugar donde ve la mano se muestran en una **ventana negra aparte** (`web/estado.html`), que se puede dejar detrás de la obra o en otra pantalla.
 
 ### Calibrar el LIDAR
 
@@ -70,6 +70,7 @@ En la obra, la tecla **S** muestra las ayudas para calibrar: las esquinas 1, 2 y
 ```
 web/salar.html        la obra (con las ayudas para calibrar, tecla S)
 web/cuanto_cuesta_sin_marcas.html  la obra sin marcas, para exponer
+web/estado.html       ventana aparte con el estado del sensor
 imagenes/             ícono y portada
 web/calibrar.html     pantalla de calibración del LIDAR
 web/sal.bin, sal.json los cristales

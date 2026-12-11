@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Estado del sensor — ¿Cuánto cuesta?</title>
+<link rel="icon" type="image/png" href="icono.png">
+<style>
+  /* Ventana aparte con el estado del sensor (LIDAR o cámara), para la versión sin marcas:
+     se puede dejar detrás de la obra o en otra pantalla. Lee lo mismo que la obra (http://localhost:8775/estado). */
+  html, body { margin: 0; height: 100%; background: #000; color: #e8e4f5; font: 13px system-ui, sans-serif; overflow: hidden; }
+  #panel { display: flex; gap: 14px; align-items: center; padding: 12px 16px; }
+  .luz { width: 12px; height: 12px; border-radius: 50%; background: #555; flex: none; }
+  .conectado .luz { background: #ffb347; }
+  .visto .luz { background: #5fe3a1; box-shadow: 0 0 10px #5fe3a1; }
+  b { display: block; font-size: 14px; }
+  span { color: #a9a3c4; font-size: 12px; }
+  i { display: block; width: 120px; height: 6px; border-radius: 3px; background: #2a2740; overflow: hidden; margin-top: 4px; }
+  i u { display: block; height: 100%; width: 0; background: #ff9f43; }
+  #mapa { display: block; margin: 0 16px 12px; width: calc(100% - 32px); height: calc(100% - 78px); background: #0c0b14; border-radius: 8px; }
+</style>
+</head>
+<body>
+<div id="panel">
+  <div class="luz"></div>
+  <div><b id="titulo">sin sensor (LIDAR o cámara)</b><span id="detalle">abrir iniciar_lidar_sin_marcas.bat o iniciar_camara_sin_marcas.bat</span></div>
+  <div><span>cerca</span><i><u id="cerca"></u></i></div>
+</div>
+<canvas id="mapa" title="La pared: esquinas 1 2 3 y, en amarillo, donde el sensor ve la mano"></canvas>
+<script>
+try { resizeTo(480, 330); } catch (e) {}
+const panel = document.getElementById("panel"), mapa = document.getElementById("mapa"), g = mapa.getContext("2d");
+let r = { seen: 0 };
+async function sondear() {
+  try { r = await (await fetch("estado", { cache: "no-store" })).json(); } catch (e) { r = { seen: 0, caido: true }; }
+  setTimeout(sondear, 60);
+}
+sondear();
+function dibujar() {
+  requestAnimationFrame(dibujar);
+  panel.classList.toggle("conectado", !!r.sensor); panel.classList.toggle("visto", !!r.seen);
+  document.getElementById("titulo").textContent = r.caido ? "la obra no está abierta" : !r.sensor ? "sin sensor (LIDAR o cámara)"
+    : r.seen ? (r.modo === "suelo" ? "persona (modo suelo)" : "mano detectada") : "sensor conectado, sin mano";
+  document.getElementById("detalle").textContent = r.caido ? "abrir iniciar_lidar_sin_marcas.bat o iniciar_camara_sin_marcas.bat"
+    : !r.sensor ? "abrir el LIDAR o la cámara" : r.seen ? `x ${Math.round(r.x * 100)} %  ·  y ${Math.round(r.y * 100)} %`
+    : "acercar la mano a la pared o a la cámara";
+  document.getElementById("cerca").style.width = Math.round(100 * (r.seen ? (r.cerca || 0) : 0)) + "%";
+  const W = mapa.clientWidth, H = mapa.clientHeight;
+  if (mapa.width !== W || mapa.height !== H) { mapa.width = W; mapa.height = H; }
+  g.clearRect(0, 0, W, H);
+  g.strokeStyle = "rgba(255,255,255,.75)"; g.fillStyle = "rgba(255,255,255,.9)"; g.lineWidth = 2; g.font = "bold 13px system-ui, sans-serif";
+  for (const [n, x, y] of [["1", 0, 0], ["2", W, 0], ["3", 0, H]]) {
+    const dx = x ? -1 : 1, dy = y ? -1 : 1;
+    g.beginPath(); g.moveTo(x + dx * 5, y + dy * 26); g.lineTo(x + dx * 5, y + dy * 5); g.lineTo(x + dx * 26, y + dy * 5); g.stroke();
+    g.fillText(n, x + dx * 12 - (dx < 0 ? 8 : 0), y + dy * 20 + (dy < 0 ? 0 : 6));
+  }
+  if (r.seen) {
+    g.strokeStyle = "#ffd400"; g.lineWidth = 3;
+    g.beginPath(); g.arc(r.x * W, r.y * H, 8 + 8 * (r.cerca || 0), 0, 2 * Math.PI); g.stroke();
+  }
+}
+dibujar();
+</script>
+</body>
+</html>
