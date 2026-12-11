@@ -30,8 +30,12 @@ pip install -r requirements.txt
 | Proyectar con LIDAR | `iniciar_lidar.bat` |
 | Probar sin LIDAR (una persona simulada) | `iniciar_lidar.bat --simular` |
 | Proyectar con cámara web | `iniciar_camara.bat` |
+| Exponer **sin marcas** con LIDAR (sin esquinas, sin círculo amarillo, sin barra de estado) | `iniciar_lidar_sin_marcas.bat` |
+| Exponer **sin marcas** con cámara web | `iniciar_camara_sin_marcas.bat` |
 
 Llevar la ventana de la obra a la pantalla del proyector y apretar **F** para pantalla completa.
+
+La versión **sin marcas** (`web/cuanto_cuesta_sin_marcas.html`) es para exponer: calibrar antes con la versión común y después abrir la sin marcas.
 
 ### Calibrar el LIDAR
 
@@ -64,7 +68,8 @@ En la obra, la tecla **S** muestra las ayudas para calibrar: las esquinas 1, 2 y
 ## Archivos
 
 ```
-web/salar.html        la obra
+web/salar.html        la obra (con las ayudas para calibrar, tecla S)
+web/cuanto_cuesta_sin_marcas.html  la obra sin marcas, para exponer
 imagenes/             ícono y portada
 web/calibrar.html     pantalla de calibración del LIDAR
 web/sal.bin, sal.json los cristales

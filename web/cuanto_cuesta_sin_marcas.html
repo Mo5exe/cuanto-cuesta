@@ -1,0 +1,417 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>¿Cuánto cuesta? (sin marcas) — Mónica Jacobo</title>
+<link rel="icon" type="image/png" href="icono.png">
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  canvas { display: block; width: 100vw; height: 100vh; touch-action: none; }
+  #inicio { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; color: #f3e6d2;
+            font: 18px system-ui, sans-serif; letter-spacing: .08em; background: rgba(0, 0, 0, .35); cursor: pointer; user-select: none; }
+  #hud { position: fixed; left: 12px; bottom: 12px; color: #fff; font: 12px ui-monospace, monospace; white-space: pre;
+         display: none; pointer-events: none; text-shadow: 0 0 3px #000; }
+  #error { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; color: #f99;
+           font: 16px system-ui, sans-serif; padding: 24px; text-align: center; background: #000; }
+  /* ayudas para calibrar el LIDAR en la pared (tecla S): marcas sobre la proyeccion y barra flotante arrastrable */
+  #marcas { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 5; }
+  #sensor { position: fixed; left: 50%; top: 14px; transform: translateX(-50%); z-index: 6; display: flex; gap: 14px; align-items: center;
+            padding: 10px 16px; border-radius: 12px; background: rgba(18, 16, 28, .82); color: #e8e4f5; font: 13px system-ui, sans-serif;
+            cursor: move; user-select: none; touch-action: none; box-shadow: 0 4px 18px rgba(0, 0, 0, .4); }
+  #sensor .luz { width: 12px; height: 12px; border-radius: 50%; background: #555; flex: none; }
+  #sensor.conectado .luz { background: #ffb347; }
+  #sensor.visto .luz { background: #5fe3a1; box-shadow: 0 0 10px #5fe3a1; }
+  #sensor b { display: block; font-size: 14px; }
+  #sensor span { color: #a9a3c4; font-size: 12px; }
+  #sensor i { display: block; width: 120px; height: 6px; border-radius: 3px; background: #2a2740; overflow: hidden; margin-top: 4px; }
+  #sensor i u { display: block; height: 100%; width: 0; background: #ff9f43; }
+  #sensor small { color: #7d7799; font-size: 11px; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="inicio">tocá para empezar</div>
+<div id="hud"></div>
+<div id="error"></div>
+<canvas id="marcas"></canvas>
+<div id="sensor" title="Arrastrar para mover · tecla S para ocultar">
+  <div class="luz"></div>
+  <div><b id="sTitulo">sin LIDAR</b><span id="sDetalle">abrir iniciar_lidar.bat</span></div>
+  <div><span>fuerza</span><i><u id="sFuerza"></u></i></div>
+  <small>S oculta · arrastrar para mover</small>
+</div>
+
+<script id="comun" type="x-shader">
+float hash3(vec3 p) { p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
+float vnoise(vec3 p) {
+  vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(hash3(i), hash3(i + vec3(1, 0, 0)), f.x), mix(hash3(i + vec3(0, 1, 0)), hash3(i + vec3(1, 1, 0)), f.x), f.y),
+             mix(mix(hash3(i + vec3(0, 0, 1)), hash3(i + vec3(1, 0, 1)), f.x), mix(hash3(i + vec3(0, 1, 1)), hash3(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+}
+float fbm(vec3 p) { float s = 0.0, a = 0.5; for (int i = 0; i < 6; i++) { s += a * vnoise(p); p = p * 2.03 + 7.1; a *= 0.5; } return s; }
+uniform float uT;
+const vec3 SOL = normalize(vec3(-0.5, -0.75, 0.32));        // sol bajo de la tarde, a espaldas del publico
+// cielo de atardecer en el salar: nubes grandes doradas, azul arriba, sierras oscuras en el horizonte
+vec3 cielo(vec3 d) {
+  float e = d.z;
+  vec3 base = mix(vec3(0.95, 0.62, 0.36), vec3(0.42, 0.40, 0.50), smoothstep(0.0, 0.2, e));
+  base = mix(base, vec3(0.04, 0.11, 0.30), smoothstep(0.2, 0.75, e));
+  vec2 pl = d.xy / (max(e, 0.0) + 0.22);                       // boveda: nubes grandes sin estirarse
+  vec3 q = vec3(pl * 1.6, uT * 0.004);
+  float n = fbm(q + vec3(0.0, uT * 0.003, 0.0));
+  float dens = smoothstep(0.46, 0.53, n) * smoothstep(0.0, 0.04, e);                         // bordes de nube marcados
+  float luz = clamp((fbm(q + vec3(SOL.xy, 0.0) * 0.25) - n) * 4.5 + 0.5 + e * 0.9, 0.0, 1.0);   // lado que mira al sol, mas claro
+  vec3 nube = mix(vec3(0.16, 0.17, 0.26), vec3(1.55, 1.12, 0.66), luz * luz);
+  nube = mix(nube, vec3(1.0, 0.97, 0.9), pow(max(dot(d, SOL), 0.0), 8.0) * 0.6);
+  vec3 c = mix(base, nube, dens);
+  float sierra = 0.003 + 0.007 * fbm(vec3(atan(d.y, d.x) * 6.0, 0.0, 1.0));       // sierras lejanas
+  c = mix(c, vec3(0.22, 0.20, 0.24), smoothstep(sierra, sierra - 0.004, e) * step(-0.001, e));
+  c += vec3(1.0, 0.8, 0.5) * pow(max(dot(d, SOL), 0.0), 60.0) * 0.8;
+  return c;
+}
+// cielo con nubes mas liviano (3 capas de ruido) para lo que se refleja y se ve a traves de los cristales
+float fbm3(vec3 p) { return vnoise(p) * 0.57 + vnoise(p * 2.03 + 7.1) * 0.29 + vnoise(p * 4.1 + 3.3) * 0.14; }
+vec3 cieloR(vec3 d) {
+  d.z = abs(d.z);                                                    // lo que mira hacia abajo ve el reflejo del cielo en el agua
+  float e = d.z;
+  vec3 base = mix(vec3(0.95, 0.62, 0.36), vec3(0.42, 0.40, 0.50), smoothstep(0.0, 0.2, e));
+  base = mix(base, vec3(0.04, 0.11, 0.30), smoothstep(0.2, 0.75, e));
+  vec3 q = vec3(d.xy / (e + 0.22) * 1.6, uT * 0.004);
+  float n = fbm3(q);
+  float dens = smoothstep(0.44, 0.56, n);
+  vec3 nube = mix(vec3(0.18, 0.19, 0.28), vec3(1.5, 1.1, 0.68), clamp(0.5 + e + (0.5 - n) * 2.0, 0.0, 1.0));
+  return mix(base, nube, dens);
+}
+// version liviana del cielo (sin nubes) para iluminar los cristales
+vec3 cieloSuave(vec3 d) {
+  float e = d.z;
+  vec3 c = mix(vec3(1.0, 0.70, 0.45), vec3(0.62, 0.58, 0.66), smoothstep(-0.2, 0.25, e));
+  return mix(c, vec3(0.20, 0.30, 0.55), smoothstep(0.25, 0.9, e));
+}
+</script>
+
+<script id="vs-fondo" type="x-shader">#version 300 es
+out vec2 vP;
+void main() { vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)) * 2.0 - 1.0; vP = p; gl_Position = vec4(p, 0.9999, 1.0); }
+</script>
+<script id="fs-fondo" type="x-shader">#version 300 es
+precision highp float;
+in vec2 vP;
+uniform mat4 uVPinv;
+uniform vec3 uCam;
+uniform float uNivel, uOndas;
+out vec4 o;
+//COMUN
+void main() {
+  vec4 a = uVPinv * vec4(vP, -1.0, 1.0), b = uVPinv * vec4(vP, 1.0, 1.0);
+  vec3 d = normalize(b.xyz / b.w - a.xyz / a.w);
+  vec3 c;
+  if (d.z > 0.0) c = cielo(d);
+  else {                                                  // espejo de agua: el cielo dado vuelta, con ondas suaves
+    float tt = (uNivel - uCam.z) / d.z;
+    vec2 hp = uCam.xy + d.xy * tt;
+    vec2 w = vec2(vnoise(vec3(hp * 0.35, uT * 0.25)), vnoise(vec3(hp * 0.35 + 9.0, uT * 0.25))) - 0.5;
+    vec3 r = normalize(vec3(d.xy + w * 0.03 * uOndas, -d.z));
+    c = cielo(r) * vec3(0.93, 0.95, 0.98);
+  }
+  o = vec4(pow(1.0 - exp(-c * 1.05), vec3(1.0 / 2.2)), 1.0);
+}
+</script>
+
+<script id="vs-sal" type="x-shader">#version 300 es
+precision highp float;
+layout(location = 0) in vec3 aP;
+layout(location = 1) in vec3 aN;
+layout(location = 2) in vec3 aC;
+layout(location = 3) in vec3 aD;    // tamano, fase, numero de cristal
+uniform mat4 uVP;
+uniform vec4 uQ;                    // giro del racimo (cuaternion)
+uniform vec3 uCentro, uMano;
+uniform float uManoF, uNivel, uReflejo, uOndas, uEscala, uCrece, uAgita;   // uCrece: 0 chico ... 1 grande (ciclo de 2 minutos)
+uniform vec4 uOnda;               // v8: onda que sale de la mano: punto de origen y segundos desde que aparecio
+out vec3 vW; out vec3 vN; out float vTipo; out float vTam; out float vBajo; out float vFuera;
+//COMUN
+vec3 rotq(vec4 q, vec3 v) { vec3 t = 2.0 * cross(q.xyz, v); return v + q.w * t + cross(q.xyz, t); }
+vec3 girarEje(vec3 v, vec3 e, float a) { float s = sin(a), c = cos(a); return v * c + cross(e, v) * s + e * dot(e, v) * (1.0 - c); }
+void main() {
+  float id = aD.z;
+  vec3 eje = normalize(vec3(hash3(vec3(id, 1, 7)), hash3(vec3(id, 3, 2)), hash3(vec3(id, 5, 9))) - 0.5);
+  vec3 C = uCentro + rotq(uQ, aC - uCentro), rel = rotq(uQ, aP - aC), n = rotq(uQ, aN);
+  // ---- crecer como un bicho: se suman cristales y todo el cuerpo se agranda (pie apoyado en el agua) ----
+  vec3 pie = vec3(uCentro.xy, uNivel);
+  float h = hash3(vec3(id, 4, 6));
+  vec3 desde = C - pie;
+  float altura = clamp(desde.z / 6.0, 0.0, 1.0), lejos = length(desde.xy) / 3.0;
+  float aparece = (h < 0.65 || altura < 0.18) ? 1.0 : smoothstep((h - 0.65) * 2.4, (h - 0.65) * 2.4 + 0.2, uCrece);   // los nuevos van brotando; el pie siempre esta
+  // ondulacion organica: una ola sube por el cuerpo, la punta se mece como una anemona
+  float ola = sin(uT * 1.1 - altura * 4.0 + h * 2.0);
+  desde.xy *= 1.0 + 0.07 * ola + 0.25 * uCrece;
+  desde.xy += vec2(sin(uT * 0.45 + 0.7), cos(uT * 0.37)) * altura * altura * 0.55;
+  desde.z *= 1.0 + 0.05 * sin(uT * 0.8 + 1.3);
+  C = pie + desde * uEscala;
+  float crece = (0.9 + 0.12 * sin(6.2832 * (uT / 7.0 + aD.y)) + 0.08 * ola) * aparece;
+  float infl = (1.0 - smoothstep(0.0, 4.0 * uEscala, distance(C, uMano))) * uManoF;   // cerca de la mano (zona mas grande)
+  float dO = distance(C, uOnda.xyz), frente = dO - uOnda.w * 4.5;                    // la onda avanza 4,5 por segundo
+  float onda = exp(-frente * frente * 0.5) * exp(-uOnda.w * 0.45) * step(0.0, uOnda.w);
+  float ang = infl * 1.1 * (h - 0.5) * 2.0 + 0.12 * sin(uT * 0.9 + h * 6.28) * (0.3 + lejos)
+            + uAgita * 0.55 * sin(uT * 2.6 + h * 9.0) + onda * 1.6 * (h - 0.5);         // tiemblan un rato y giran con la onda
+  rel = girarEje(rel, eje, ang); n = girarEje(n, eje, ang);
+  vec3 rad = normalize(C - uMano + vec3(0, 0, 0.001)), gira = normalize(cross(vec3(0, 0, 1), rad) + vec3(0.0, 0.0, 0.001));
+  float cada = 0.45 + 0.9 * h;                                                      // cada cristal se abre a su ritmo
+  vec3 P = C + rel * (crece + 0.45 * infl + 0.2 * onda) * uEscala + (rad * 1.2 + gira * 0.9 * (h - 0.4)) * infl * cada * uEscala;
+  P += normalize(C - uOnda.xyz + vec3(0, 0, 0.001)) * onda * 0.7 * cada * uEscala + vec3(0, 0, onda * 0.3 * uEscala);   // empuje de la onda
+  vBajo = uNivel - P.z;
+  if (uReflejo > 0.5) {                                                      // la copia que se ve en el agua
+    P.z = 2.0 * uNivel - P.z; n.z = -n.z;
+    P.x += sin(P.z * 5.0 + uT * 1.6) * 0.04 * (uNivel - P.z) * uOndas;
+  }
+  vW = P; vN = n; vTipo = hash3(vec3(id, 2, 2)); vTam = aD.x;
+  vFuera = clamp(length((aC - uCentro) / vec3(3.0, 3.0, 3.2)), 0.0, 1.0);          // 0 en el corazon del racimo, 1 en la piel
+  gl_Position = uVP * vec4(P, 1.0);
+}
+</script>
+<script id="fs-sal" type="x-shader">#version 300 es
+precision highp float;
+in vec3 vW; in vec3 vN; in float vTipo; in float vTam; in float vBajo; in float vFuera;
+uniform vec3 uCam;
+uniform float uReflejo;
+out vec4 o;
+//COMUN
+void main() {
+  if (vBajo > 0.0) discard;                       // lo que quedo bajo el agua no se ve (ni se refleja)
+  vec3 N = normalize(vN), V = normalize(uCam - vW);
+  if (!gl_FrontFacing) N = -N;
+  if (uReflejo > 0.5) N = -N;
+  // color de cada cristal: blanco lechoso, rosado, celeste frio o lila palido
+  vec3 base = vTipo < 0.28 ? vec3(0.96, 0.96, 0.98) : vTipo < 0.56 ? vec3(1.0, 0.76, 0.84) : vTipo < 0.86 ? vec3(0.70, 0.88, 1.0) : vec3(0.88, 0.80, 1.0);
+  float chico = 1.0 - smoothstep(0.35, 1.2, vTam);
+  float cosv = max(dot(N, V), 0.0), fres = 0.06 + 0.94 * pow(1.0 - cosv, 5.0);
+  vec3 L = SOL, H = normalize(L + V);
+  float dif = max(dot(N, L), 0.0) * 0.95 + 0.05;                                    // caras en sombra bien marcadas
+  vec3 solC = vec3(1.0, 0.80, 0.55) * 1.3;
+  vec3 opaco = base * (dif * solC + cieloSuave(vec3(N.xy, abs(N.z) + 0.15)) * 0.2) * (0.72 + 0.28 * N.z);   // sol calido y luz del cielo
+  opaco += base * vec3(1.0, 0.85, 0.65) * max(-N.z, 0.0) * 0.25;                        // rebote dorado del agua
+  // ---- sal gruesa: cuerpo translucido que deja ver el cielo de atras, velo lechoso, aristas que brillan ----
+  float h1 = fract(vTipo * 7.31), h2 = fract(vTipo * 13.7);
+  float leche = mix(0.08, 0.42, h1) * (1.0 - 0.5 * chico);                             // unos mas claros como vidrio, otros mas lechosos
+  float espejo = mix(0.35, 1.0, h2);                                                  // unos reflejan mas que otros
+  vec3 rr = refract(-V, N, 0.648);
+  vec3 atraves = cieloR(normalize(rr + (vec3(vnoise(vW * 3.0), vnoise(vW * 3.0 + 5.0), 0.0) - 0.5) * 0.25)) * mix(vec3(1.0), base, 0.7) * 1.15;
+  float vetas = smoothstep(0.55, 0.75, vnoise(vW * vec3(9.0, 9.0, 2.0)));             // fisuras y escalones internos
+  vec3 lechoso = vec3(1.0, 0.97, 0.96) * (0.45 + 0.55 * dif) * mix(vec3(1.0), base, 0.5);
+  vec3 cuerpo = mix(atraves, lechoso, clamp(leche + vetas * 0.35, 0.0, 1.0));
+  vec3 col = mix(opaco, cuerpo, 0.78 + 0.18 * chico);
+  float atraviesa = pow(max(dot(-N, L), 0.0), 2.0) * (0.4 + 0.6 * chico) + pow(1.0 - cosv, 3.0) * 0.6;
+  col += mix(vec3(1.0), base, 0.6) * solC * atraviesa * 0.55;                         // luz atrapada en bordes y cristales chicos
+  vec3 refl = cieloR(reflect(-V, N) + (vnoise(vW * 6.0) - 0.5) * 0.08);                // reflejo del cielo, apenas escarchado
+  col = mix(col, refl, clamp(fres * espejo * 1.1 + 0.08 * espejo, 0.0, 1.0));
+  col += solC * pow(max(dot(N, H), 0.0), 140.0) * 0.8;
+  col *= 0.62 + 0.38 * smoothstep(0.1, 0.85, vFuera);                                // profundidad: el corazon del racimo mas oscuro
+  // integracion con el paisaje: la luz dorada del horizonte envuelve un poco al cristal
+  col = mix(col, cieloSuave(vec3(-V.xy, 0.02)) * 0.9, 0.12);
+  if (uReflejo > 0.5) col *= vec3(0.88, 0.9, 0.95);
+  o = vec4(pow(1.0 - exp(-col * 1.05), vec3(1.0 / 2.2)), 1.0);
+}
+</script>
+
+<script>
+"use strict";
+const C = {
+  CAM: [0, -18, 2.1], MIRA: [0, 0, 3.0], LENTE: 24,
+  SENSOR: 36,
+  CICLO: 120, CRECE_MAX: 1.5,             // segundos de un ciclo chico-grande-chico; cuanto crece
+  ANCHO: 4.0, ALTO: 3.0, DELANTE: -1.8, FUERZA_MAX: 2.0, SUAVE: 0.25,
+  CERCA_MIN: 0.3, ESPERA_GIRO: 2.5, T_GIRO: 6.0, CERCA_GIRO: 0.85, PAUSA_GIROS: 15.0,
+  SUBIDA: 1.6, T_AGUA: 1.8, VOL_MANO_MAX: 1.4, T_APARECE: 1.5, T_SE_VA: 5.0,
+  SONIDO_FONDO: "sonido/sal_fondo_musica.wav", SONIDO_MANO: "sonido/sal_mano_voz_minima.wav",
+};
+const V3 = { sub: (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], dot: (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2],
+  cross: (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]],
+  norm: a => { const l = Math.hypot(...a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; } };
+function mat4mul(a, b) { const o = new Float32Array(16); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) o[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3]; return o; }
+function perspectiva(f, asp, n, l) { const t = 1 / Math.tan(f / 2); return new Float32Array([t / asp, 0, 0, 0, 0, t, 0, 0, 0, 0, (l + n) / (n - l), -1, 0, 0, 2 * l * n / (n - l), 0]); }
+function mirar(o, c, u) { const z = V3.norm(V3.sub(o, c)), x = V3.norm(V3.cross(u, z)), y = V3.cross(z, x);
+  return new Float32Array([x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0, -V3.dot(x, o), -V3.dot(y, o), -V3.dot(z, o), 1]); }
+function invertir(m) { const a = Array.from(m), inv = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  for (let c = 0; c < 4; c++) { let p = c; for (let r = c + 1; r < 4; r++) if (Math.abs(a[c * 4 + r]) > Math.abs(a[c * 4 + p])) p = r;
+    for (let k = 0; k < 4; k++) { [a[k * 4 + c], a[k * 4 + p]] = [a[k * 4 + p], a[k * 4 + c]]; [inv[k * 4 + c], inv[k * 4 + p]] = [inv[k * 4 + p], inv[k * 4 + c]]; }
+    const d = a[c * 4 + c]; for (let k = 0; k < 4; k++) { a[k * 4 + c] /= d; inv[k * 4 + c] /= d; }
+    for (let r = 0; r < 4; r++) if (r !== c) { const f = a[c * 4 + r]; for (let k = 0; k < 4; k++) { a[k * 4 + r] -= f * a[k * 4 + c]; inv[k * 4 + r] -= f * inv[k * 4 + c]; } } }
+  return new Float32Array(inv); }
+
+const lienzo = document.getElementById("c"), hud = document.getElementById("hud");
+function fallo(t) { const e = document.getElementById("error"); e.textContent = t; e.style.display = "flex"; throw new Error(t); }
+const gl = lienzo.getContext("webgl2", { antialias: true, alpha: false });
+if (!gl) fallo("Este navegador no tiene WebGL2. Probar con Chrome o Edge actualizados.");
+const COMUN = document.getElementById("comun").textContent;
+function programa(v, f) {
+  const p = gl.createProgram();
+  for (const [t, id] of [[gl.VERTEX_SHADER, v], [gl.FRAGMENT_SHADER, f]]) {
+    const s = gl.createShader(t); gl.shaderSource(s, document.getElementById(id).textContent.replace("//COMUN", COMUN)); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) fallo("Error en " + id + ": " + gl.getShaderInfoLog(s));
+    gl.attachShader(p, s);
+  }
+  gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) fallo(gl.getProgramInfoLog(p));
+  const u = {}; for (let i = 0; i < gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i++) { const n = gl.getActiveUniform(p, i).name; u[n] = gl.getUniformLocation(p, n); }
+  return { p, u };
+}
+const pFondo = programa("vs-fondo", "fs-fondo"), pSal = programa("vs-sal", "fs-sal");
+let vao = null, nV = 0, CENTRO = [0, 0, 2.4];
+async function cargar() {
+  const meta = await (await fetch("sal.json")).json(); const buf = await (await fetch("sal.bin")).arrayBuffer();
+  nV = meta.vertices; CENTRO = meta.centro;
+  vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, buf, gl.STATIC_DRAW);
+  for (let i = 0; i < 4; i++) { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, 3, gl.FLOAT, false, 48, i * 12); }
+  gl.bindVertexArray(null);
+}
+let VP, VPinv;
+function ajustar() {
+  // resolucion: por defecto la de la pantalla (hasta 1,5 veces en pantallas de alta densidad);
+  // con ?calidad=2 en la direccion se dibuja al doble y se reduce (bordes mas finos, pide mas a la placa de video)
+  const pedida = parseFloat(new URLSearchParams(location.search).get("calidad"));
+  const dpr = pedida > 0 ? Math.min(pedida * (devicePixelRatio || 1), 4) : Math.min(devicePixelRatio || 1, 1.5);
+  lienzo.width = Math.round(innerWidth * dpr); lienzo.height = Math.round(innerHeight * dpr); gl.viewport(0, 0, lienzo.width, lienzo.height);
+  const asp = lienzo.width / lienzo.height, m = Math.atan(C.SENSOR / 2 / C.LENTE), fovy = asp >= 1 ? 2 * Math.atan(Math.tan(m) / asp) : 2 * m;
+  VP = mat4mul(perspectiva(fovy, asp, 0.3, 500), mirar(C.CAM, C.MIRA, [0, 0, 1])); VPinv = invertir(VP);
+}
+addEventListener("resize", ajustar);
+
+// ---------- entradas: mouse o dedo, y camara web / LIDAR por el servidor ----------
+const puntero = { activo: false, u: 0, v: 0, t0: 0 };
+lienzo.addEventListener("pointerdown", e => { puntero.activo = true; puntero.t0 = performance.now() / 1000; puntero.nuevo = true; puntero.u = e.clientX / innerWidth; puntero.v = e.clientY / innerHeight; });
+lienzo.addEventListener("pointermove", e => { puntero.u = e.clientX / innerWidth; puntero.v = e.clientY / innerHeight; });
+for (const n of ["pointerup", "pointercancel", "pointerleave"]) lienzo.addEventListener(n, () => { puntero.activo = false; });
+let remoto = { seen: 0 };
+async function sondear() { try { remoto = await (await fetch("estado", { cache: "no-store" })).json(); } catch (e) { remoto = { seen: 0 }; } setTimeout(sondear, 40); }
+
+const MOV = { FUERZA_SE_VA: 2.6, AGITA_SE_VA: 6.0, UMBRAL_ONDA: 0.35, PAUSA_ONDA: 1.2 };   // v8: movimiento mas largo y organico
+const E = { onda: { p: [0, 0, -50], t0: -1e9 }, agita: 0, cercaAntes: 0, mano: [0, -3, 2], fuerza: 0, vol: 0, agua: 0, ang: 0, giro: null, tCerca: null, tUltimo: -1e9, fuente: "-", forzar: false };
+function actualizar(ahora, dt) {
+  let cerca = 0, dest = null;
+  if (puntero.activo) {
+    cerca = 0.45 + 0.55 * Math.min(1, (ahora - puntero.t0) / 1.5);
+    dest = [(puntero.u - 0.5) * 2 * C.ANCHO, C.DELANTE, CENTRO[2] + (0.5 - puntero.v) * 2 * C.ALTO]; E.fuente = "mouse / dedo";
+  } else if (remoto.seen) {
+    cerca = remoto.cerca;
+    dest = remoto.modo === "suelo" ? [(remoto.x - 0.5) * 2 * C.ANCHO, C.DELANTE - (1 - remoto.y) * 2, CENTRO[2]]
+                                   : [(remoto.x - 0.5) * 2 * C.ANCHO, C.DELANTE, CENTRO[2] + (0.5 - remoto.y) * 2 * C.ALTO];
+    E.fuente = remoto.modo === "suelo" ? "LIDAR" : "camara";
+  } else E.fuente = remoto.sensor ? "sensor conectado, sin nadie" : "-";
+  const k = 1 - Math.pow(1 - C.SUAVE, dt * 30);
+  if (dest) for (let i = 0; i < 3; i++) E.mano[i] += (dest[i] - E.mano[i]) * k;
+  { const obj = cerca * C.FUERZA_MAX;   // sube rapido, baja despacio
+    E.fuerza += (obj - E.fuerza) * (obj < E.fuerza ? Math.min(1, dt / MOV.FUERZA_SE_VA) : 1 - Math.pow(1 - C.SUAVE * 0.6, dt * 30)); }
+  E.agita = Math.max(cerca, E.agita - dt / MOV.AGITA_SE_VA);
+  const empieza = puntero.nuevo || (cerca > MOV.UMBRAL_ONDA && E.cercaAntes <= MOV.UMBRAL_ONDA);   // toque nuevo, o mano / persona que llega
+  if (empieza && dest && ahora - E.onda.t0 > MOV.PAUSA_ONDA) E.onda = { p: dest.slice(), t0: ahora };
+  puntero.nuevo = false; E.cercaAntes = cerca;
+  E.agua += (E.fuerza / C.FUERZA_MAX - E.agua) * Math.min(1, dt / C.T_AGUA);
+  const paso = dt / (cerca > E.vol ? C.T_APARECE : C.T_SE_VA); E.vol += Math.max(-paso, Math.min(paso, cerca - E.vol));
+  if (E.giro) {
+    const t = Math.min(1, (ahora - E.giro.t0) / C.T_GIRO); E.ang = E.giro.a0 + Math.PI * t * t * (3 - 2 * t);
+    if (t >= 1) E.giro = null; E.tCerca = null;
+  } else {
+    if (cerca >= C.CERCA_MIN) { if (E.tCerca === null) E.tCerca = ahora; } else E.tCerca = null;
+    const suelo = !puntero.activo && remoto.seen && remoto.modo === "suelo";
+    const listo = suelo ? cerca >= C.CERCA_GIRO && ahora - E.tUltimo >= C.PAUSA_GIROS : E.tCerca !== null && ahora - E.tCerca >= C.ESPERA_GIRO;
+    if (listo || E.forzar) { E.forzar = false; E.tCerca = null; E.tUltimo = ahora; E.giro = { t0: ahora, a0: E.ang }; }
+  }
+}
+
+let audio = null;
+async function iniciarSonido() {
+  if (audio) return;
+  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  audio = { ctx, maestro: ctx.createGain(), mano: ctx.createGain() }; audio.maestro.connect(ctx.destination); audio.mano.gain.value = 0; audio.mano.connect(audio.maestro);
+  const poner = async (url, salida) => { try { const b = await ctx.decodeAudioData(await (await fetch(url)).arrayBuffer()); const s = ctx.createBufferSource(); s.buffer = b; s.loop = true; s.connect(salida); s.start(); } catch (e) { console.warn(url, e); } };
+  poner(C.SONIDO_FONDO, audio.maestro); poner(C.SONIDO_MANO, audio.mano);
+  if (ctx.state !== "running") { try { await ctx.resume(); } catch (e) {} }
+  if (ctx.state === "running") document.getElementById("inicio").style.display = "none";
+}
+document.getElementById("inicio").addEventListener("click", async () => { document.getElementById("inicio").style.display = "none"; await iniciarSonido(); if (audio) audio.ctx.resume(); });
+addEventListener("keydown", e => {
+  const k = e.key.toLowerCase();
+  if (k === "h") hud.style.display = hud.style.display === "block" ? "none" : "block";
+  if (k === "f") document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+  if (k === "g") E.forzar = true;
+  if (k === "m") { remoto.silencio = !remoto.silencio; fetch("control?silencio=" + (remoto.silencio ? 1 : 0)).catch(() => {}); }
+});
+
+let tPrev = performance.now() / 1000, fps = 0, cuadros = 0, tFps = tPrev;
+function cuadro() {
+  const ahora = performance.now() / 1000, dt = Math.min(0.1, ahora - tPrev); tPrev = ahora;
+  actualizar(ahora, dt);
+  const nivel = C.SUBIDA * E.agua, ondas = 1 + 2.5 * E.agua, q = [0, 0, Math.sin(E.ang / 2), Math.cos(E.ang / 2)];
+  const crece = 0.5 - 0.5 * Math.cos(2 * Math.PI * ahora / C.CICLO), escala = 1 + C.CRECE_MAX * crece;   // chico -> casi llena la pantalla -> chico
+  gl.disable(gl.DEPTH_TEST); gl.useProgram(pFondo.p);
+  gl.uniformMatrix4fv(pFondo.u.uVPinv, false, VPinv); gl.uniform3fv(pFondo.u.uCam, C.CAM); gl.uniform1f(pFondo.u.uT, ahora); gl.uniform1f(pFondo.u.uNivel, nivel); gl.uniform1f(pFondo.u.uOndas, ondas);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  if (vao) {
+    gl.enable(gl.DEPTH_TEST); gl.useProgram(pSal.p); gl.bindVertexArray(vao);
+    gl.uniformMatrix4fv(pSal.u.uVP, false, VP); gl.uniform4fv(pSal.u.uQ, q); gl.uniform3fv(pSal.u.uCentro, CENTRO); gl.uniform3fv(pSal.u.uMano, E.mano);
+    gl.uniform1f(pSal.u.uEscala, escala); gl.uniform1f(pSal.u.uCrece, crece);
+    gl.uniform1f(pSal.u.uManoF, E.fuerza); gl.uniform1f(pSal.u.uAgita, E.agita); gl.uniform4f(pSal.u.uOnda, E.onda.p[0], E.onda.p[1], E.onda.p[2], Math.min(60, ahora - E.onda.t0)); gl.uniform1f(pSal.u.uNivel, nivel); gl.uniform3fv(pSal.u.uCam, C.CAM); gl.uniform1f(pSal.u.uT, ahora); gl.uniform1f(pSal.u.uOndas, ondas);
+    for (const r of [1, 0]) { gl.clear(gl.DEPTH_BUFFER_BIT); gl.uniform1f(pSal.u.uReflejo, r); gl.drawArrays(gl.TRIANGLES, 0, nV); }
+  }
+  if (audio) { audio.mano.gain.value = Math.pow(E.vol, 0.7) * C.VOL_MANO_MAX; audio.maestro.gain.value = remoto.silencio ? 0 : 1; }
+  cuadros++; if (ahora - tFps >= 1) { fps = cuadros / (ahora - tFps); cuadros = 0; tFps = ahora; }
+  if (hud.style.display === "block") hud.textContent = `${fps.toFixed(0)} cuadros/s\nentrada: ${E.fuente}\nfuerza: ${E.fuerza.toFixed(2)}  agua: ${E.agua.toFixed(2)}  sonido: ${E.vol.toFixed(2)}\nH datos | F pantalla completa | G girar | M silencio`;
+  requestAnimationFrame(cuadro);
+}
+// ---------- ayudas para calibrar el LIDAR en la pared (tecla S) ----------
+// En las esquinas de la imagen: 1, 2 y 3 (donde apoyar la mano al calibrar). Un circulo amarillo donde el LIDAR ve la mano:
+// si cae justo debajo de la mano, la calibracion esta bien. Barra flotante con el estado, arrastrable.
+const marcas = document.getElementById("marcas"), m2 = marcas.getContext("2d"), barra = document.getElementById("sensor");
+const guarda = { lee: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, pone: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} } };
+function mostrarAyudas(si) { barra.style.display = si ? "flex" : "none"; marcas.style.display = si ? "block" : "none"; guarda.pone("salar7.ayudas", si ? "1" : "0"); }
+// Version SIN MARCAS: nunca muestra las esquinas 1 2 3, el circulo amarillo de la mano ni la barra de estado.
+barra.style.display = "none"; marcas.style.display = "none";
+{
+  const pos = JSON.parse(guarda.lee("salar7.barraPos") || "null");
+  if (pos) { barra.style.left = pos[0] + "px"; barra.style.top = pos[1] + "px"; barra.style.transform = "none"; }
+  let agarre = null;
+  barra.addEventListener("pointerdown", e => { const r = barra.getBoundingClientRect(); agarre = [e.clientX - r.left, e.clientY - r.top]; barra.setPointerCapture(e.pointerId); e.stopPropagation(); });
+  barra.addEventListener("pointermove", e => {
+    if (!agarre) return;
+    const x = Math.max(0, Math.min(innerWidth - 60, e.clientX - agarre[0])), y = Math.max(0, Math.min(innerHeight - 30, e.clientY - agarre[1]));
+    barra.style.left = x + "px"; barra.style.top = y + "px"; barra.style.transform = "none";
+  });
+  barra.addEventListener("pointerup", () => { if (agarre) { const r = barra.getBoundingClientRect(); guarda.pone("salar7.barraPos", JSON.stringify([r.left, r.top])); } agarre = null; });
+}
+function dibujarAyudas() {
+  requestAnimationFrame(dibujarAyudas);
+  if (marcas.style.display === "none") return;
+  const W = innerWidth, H = innerHeight;
+  if (marcas.width !== W || marcas.height !== H) { marcas.width = W; marcas.height = H; }
+  m2.clearRect(0, 0, W, H);
+  const pared = remoto.seen && remoto.modo !== "suelo";
+  m2.font = "bold 22px system-ui, sans-serif"; m2.lineWidth = 3;
+  for (const [n, x, y] of [["1", 0, 0], ["2", W, 0], ["3", 0, H]]) {      // esquinas de la calibracion
+    const dx = x ? -1 : 1, dy = y ? -1 : 1;
+    m2.strokeStyle = "rgba(255,255,255,.85)"; m2.beginPath();
+    m2.moveTo(x + dx * 8, y + dy * 60); m2.lineTo(x + dx * 8, y + dy * 8); m2.lineTo(x + dx * 60, y + dy * 8); m2.stroke();
+    m2.fillStyle = "rgba(255,255,255,.95)"; m2.fillText(n, x + dx * 22 - (dx < 0 ? 14 : 0), y + dy * 34 + (dy < 0 ? 0 : 8));
+  }
+  if (pared) {                                                           // donde el LIDAR ve la mano
+    const x = remoto.x * W, y = remoto.y * H, r = 26 + 18 * (remoto.cerca || 0);
+    m2.strokeStyle = "#ffd400"; m2.lineWidth = 5;                 // amarillo: para probar la calibracion (despues se saca)
+    m2.beginPath(); m2.arc(x, y, r, 0, 2 * Math.PI); m2.stroke();
+    m2.fillStyle = "rgba(255,212,0,.18)"; m2.fill();
+  }
+  barra.classList.toggle("conectado", !!remoto.sensor); barra.classList.toggle("visto", !!remoto.seen);
+  document.getElementById("sTitulo").textContent = !remoto.sensor ? "sin sensor (LIDAR o cámara)" : remoto.seen ? (remoto.modo === "suelo" ? "persona (modo suelo)" : "mano detectada") : "sensor conectado, sin mano";
+  document.getElementById("sDetalle").textContent = !remoto.sensor ? "abrir iniciar_lidar.bat" : remoto.seen
+    ? `x ${Math.round(remoto.x * 100)} %  ·  y ${Math.round(remoto.y * 100)} %` : (remoto.modo === "suelo" ? "modo suelo: pasar a pared en la calibracion" : "acercar la mano a la pared o a la cámara");
+  document.getElementById("sFuerza").style.width = Math.round(100 * Math.min(1, E.fuerza / C.FUERZA_MAX)) + "%";
+}
+requestAnimationFrame(dibujarAyudas);
+window.sal = E;
+ajustar(); sondear();
+cargar().catch(e => fallo("No se pudo cargar la sal: " + e.message + ". Abrir con iniciar_web.bat, no con doble clic."));
+iniciarSonido().catch(() => {});
+requestAnimationFrame(cuadro);
+</script>
+</body>
+</html>
