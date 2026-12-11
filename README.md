@@ -8,8 +8,6 @@
 
 Un racimo de cristales de sal flota sobre el espejo de agua de un salar, bajo un cielo de atardecer. Cuando una persona se acerca, o apoya la mano en la pared, el racimo responde: sale una onda desde ese punto, los cristales se abren en espiral, cada uno a su ritmo, tiemblan un rato y vuelven despacio. El agua se agita y aparece una voz. La versión está pensada para **una persona a la vez**.
 
-Versión web (celular y computadora): https://monicajacobo.net/cuanto-cuesta/
-
 ## Qué hace falta
 
 - Windows con Python 3.10 o más nuevo (`python` en el PATH).
