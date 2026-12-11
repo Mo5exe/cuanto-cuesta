@@ -401,9 +401,9 @@ function dibujarAyudas() {
     m2.fillStyle = "rgba(255,212,0,.18)"; m2.fill();
   }
   barra.classList.toggle("conectado", !!remoto.sensor); barra.classList.toggle("visto", !!remoto.seen);
-  document.getElementById("sTitulo").textContent = !remoto.sensor ? "sin LIDAR" : remoto.seen ? (remoto.modo === "suelo" ? "persona (modo suelo)" : "mano en la pared") : "LIDAR conectado, sin mano";
+  document.getElementById("sTitulo").textContent = !remoto.sensor ? "sin sensor (LIDAR o cámara)" : remoto.seen ? (remoto.modo === "suelo" ? "persona (modo suelo)" : "mano detectada") : "sensor conectado, sin mano";
   document.getElementById("sDetalle").textContent = !remoto.sensor ? "abrir iniciar_lidar.bat" : remoto.seen
-    ? `x ${Math.round(remoto.x * 100)} %  ·  y ${Math.round(remoto.y * 100)} %` : (remoto.modo === "suelo" ? "modo suelo: pasar a pared en la calibracion" : "acercar la mano a la pared");
+    ? `x ${Math.round(remoto.x * 100)} %  ·  y ${Math.round(remoto.y * 100)} %` : (remoto.modo === "suelo" ? "modo suelo: pasar a pared en la calibracion" : "acercar la mano a la pared o a la cámara");
   document.getElementById("sFuerza").style.width = Math.round(100 * Math.min(1, E.fuerza / C.FUERZA_MAX)) + "%";
 }
 requestAnimationFrame(dibujarAyudas);
