@@ -1,6 +1,10 @@
+<img src="imagenes/icono.png" width="96" align="right" alt="">
+
 # ¿Cuánto cuesta?
 
 **Mónica Jacobo, 2026.** Instalación interactiva para proyectar en pared.
+
+![¿Cuánto cuesta? — racimo de cristales de sal sobre el espejo de agua del salar](imagenes/portada.jpg)
 
 Un racimo de cristales de sal flota sobre el espejo de agua de un salar, bajo un cielo de atardecer. Cuando una persona se acerca, o apoya la mano en la pared, el racimo responde: sale una onda desde ese punto, los cristales se abren en espiral, cada uno a su ritmo, tiemblan un rato y vuelven despacio. El agua se agita y aparece una voz. La versión está pensada para **una persona a la vez**.
 
@@ -63,6 +67,7 @@ En la obra, la tecla **S** muestra las ayudas para calibrar: las esquinas 1, 2 y
 
 ```
 web/salar.html        la obra
+imagenes/             ícono y portada
 web/calibrar.html     pantalla de calibración del LIDAR
 web/sal.bin, sal.json los cristales
 sonido/               fondo musical y voz
