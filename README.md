@@ -17,7 +17,7 @@ Un racimo de cristales de sal flota sobre el espejo de agua de un salar, bajo un
   - un **LIDAR** Slamtec RPLIDAR (C1, A1, A2…) por USB, o
   - una **cámara web**.
 
-Instalar las librerías una sola vez:
+Instalar las librerías una sola vez: doble clic en `instalar_librerias.bat`, o en una terminal:
 
 ```
 pip install -r requirements.txt
